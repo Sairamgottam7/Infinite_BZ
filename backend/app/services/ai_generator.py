@@ -131,18 +131,22 @@ class AIGeneratorService:
             if "description" in result:
                 result["description"] = self._clean_description(result["description"])
 
-            # 4. Generate Image (STRICT DuckDuckGo Search)
-            # Use a global 22-second deadline for the entire search process
-            # This ensures we respond before Render's 30-second timeout
-            print(f"DEBUG: Starting Strict DDG Search (22s limit) for: {title}")
+            # 4. Generate Image (DuckDuckGo Lite Proxy)
+            from .image_scraper import image_scraper_service
+            print(f"DEBUG: Starting Fast DDG Proxy Image Search for: {title}")
             try:
-                image_url = await asyncio.wait_for(self._search_image(title), timeout=22.0)
-                result["imageUrl"] = image_url or ""
+                # Use a fast 10-second timeout
+                image_url = await asyncio.wait_for(image_scraper_service.get_image_url(title), timeout=10.0)
+                if not image_url:
+                    print("DEBUG: Proxy Image search returned nothing.")
+                    result["imageUrl"] = ""
+                else:
+                    result["imageUrl"] = image_url
             except asyncio.TimeoutError:
-                print("DEBUG: Image search hit global 22s limit. Returning empty image to prevent 504.")
+                print("DEBUG: Image search hit global 10s limit.")
                 result["imageUrl"] = ""
             except Exception as search_err:
-                print(f"DEBUG: Image search crashed: {search_err}")
+                print(f"DEBUG: Image search crashed heavily: {search_err}.")
                 result["imageUrl"] = ""
 
             return result
@@ -160,37 +164,34 @@ class AIGeneratorService:
         3. Tries general query: "{category} event" (if available contextually)
         Returns ONLY images found on live DuckDuckGo results. No AI/curated fallbacks.
         """
-        search_queries = [
-            f"{query} event image", # Stage 1: Specific
-            query                  # Stage 2: Broader (Title only)
-        ]
+        try:
+            search_queries = [
+                f"{query} image without text"
+            ]
 
-        # Stage 3 is removed to save time. 2 stages is enough for 20 seconds.
-        for i, search_query in enumerate(search_queries):
-            try:
-                print(f"DEBUG: DDG Search Stage {i+1} - Query: {search_query}")
-                results = await browser_searcher.search_images(search_query)
-                
-                if not results:
-                    print(f"DEBUG: DDG Stage {i+1} returned NO results.")
-                    continue
+            # Stage 3 is removed to save time. 2 stages is enough for 20 seconds.
+            for i, search_query in enumerate(search_queries):
+                try:
+                    print(f"DEBUG: DDG Search Stage {i+1} - Query: {search_query}")
+                    results = await browser_searcher.search_images(search_query)
+                    
+                    if not results:
+                        print(f"DEBUG: DDG Stage {i+1} returned NO results.")
+                        continue
 
-                # Test top 2 candidates (reduced from 3 to save time)
-                candidates = results[:2]
-                print(f"DEBUG: DDG Stage {i+1} found {len(results)} total, testing top {len(candidates)}...")
-                
-                for j, img_url in enumerate(candidates):
-                    print(f"DEBUG: Checking candidate {j+1}/{len(candidates)}: {img_url}")
-                    if await self._is_image_clean(img_url):
-                        print(f"DEBUG: SUCCESS - Image {j+1} is clean: {img_url}")
-                        return img_url
-                    else:
-                        print(f"DEBUG: REJECTED - Image {j+1} failed check.")
-                
-            except Exception as e:
-                print(f"DEBUG: DDG Search Stage {i+1} Error: {e}")
+                    # Just return the very first image immediately
+                    first_img = results[0]
+                    print(f"DEBUG: SUCCESS - Grabbed first image directly: {first_img}")
+                    return first_img
+                            
+                except Exception as stage_err:
+                    print(f"DEBUG: DDG Search Stage {i+1} Error: {stage_err}")
 
-        return ""
+            return ""
+            
+        except Exception as e:
+            print(f"DEBUG: _search_image completely crashed ({e}). Returning None.")
+            return None
 
 
 
